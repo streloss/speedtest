@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="sah">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>P2P Speedtest — Якутия</title>
+  <script src="https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
+  <style>
+    body { font-family: Arial, sans-serif; background: #0a192f; color: #e6f1ff; text-align: center; padding: 20px; }
+    h1 { color: #ff9f1c; }
+    button { padding: 15px 30px; font-size: 1.2em; margin: 10px; border-radius: 10px; cursor: pointer; min-width: 280px; }
+    #hostBtn { background: #64ffda; color: #000; }
+    #testBtn { background: #ff9f1c; color: #000; }
+    #status { margin: 25px; font-size: 1.3em; min-height: 60px; }
+    #results { font-size: 1.5em; margin: 20px; }
+    .waiting { color: #ff9f1c; }
+    .success { color: #64ffda; }
+  </style>
+</head>
+<body>
+  <h1>🌍 P2P Speedtest Якутия</h1>
+  <p>Добровольцы раздают свой интернет • Автоматический поиск партнёра</p>
+
+  <button id="hostBtn">Стать добровольцем<br>(раздавать интернет)</button>
+  <button id="testBtn">Проверить свою скорость</button>
+
+  <div id="status">Нажми кнопку...</div>
+  <div id="results"></div>
+
+  <script>
+    // ←←← ВСТАВЬ СВОЙ FIREBASE CONFIG СЮДА ←←←
+    const firebaseConfig = {
+      apiKey: "YOUR_API_KEY",
+      authDomain: "your-project.firebaseapp.com",
+      databaseURL: "https://your-project-default-rtdb.firebaseio.com",
+      projectId: "your-project",
+      storageBucket: "your-project.appspot.com",
+      messagingSenderId: "123456789",
+      appId: "1:123456789:web:abcdef123456"
+    };
+
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.database();
+    const waitingRef = db.ref('waitingHosts');
+
+    const peer = new Peer({
+      config: {
+        iceServers: [
+          { urls: 'stun:stun.l.google.com:19302' },
+          { urls: 'stun:stun1.l.google.com:19302' }
+        ]
+      }
+    });
+
+    let myId = null;
+    let conn = null;
+    const status = document.getElementById('status');
+    const results = document.getElementById('results');
+
+    peer.on('open', id => {
+      myId = id;
+      status.textContent = `Твой ID: ${id.slice(0,8)}...`;
+    });
+
+    // Стать добровольцем
+    document.getElementById('hostBtn').onclick = () => {
+      if (!myId) return alert('Peer ещё не готов');
+      status.textContent = '📡 Ты в очереди ожидания...';
+      waitingRef.push({
+        peerId: myId,
+        timestamp: Date.now()
+      });
+      status.className = 'waiting';
+    };
+
+    // Проверить скорость
+    document.getElementById('testBtn').onclick = async () => {
+      status.textContent = '🔍 Ищем добровольца...';
+      status.className = '';
+
+      const snapshot = await waitingRef.orderByChild('timestamp').limitToFirst(1).once('value');
+      const data = snapshot.val();
+
+      if (!data) {
+        status.textContent = '❌ Сейчас нет свободных добровольцев. Попробуй позже или сам стань добровольцем.';
+        return;
+      }
+
+      const hostKey = Object.keys(data)[0];
+      const hostId = data[hostKey].peerId;
+
+      conn = peer.connect(hostId);
+      conn.on('open', () => {
+        status.textContent = '✅ Соединение установлено! Начинаем тест...';
+        waitingRef.child(hostKey).remove(); // убираем из очереди
+        startDownloadTest();
+      });
+    };
+
+    function startDownloadTest() {
+      let received = 0;
+      const startTime = Date.now();
+      const targetBytes = 50 * 1024 * 1024; // 50 МБ
+
+      conn.on('data', data => {
+        received += data.byteLength || data.length || 0;
+        const duration = (Date.now() - startTime) / 1000;
+        const speed = (received * 8 / duration / 1_000_000).toFixed(2);
+        results.innerHTML = `Скачивание: <b>${speed} Мбит/с</b><br>${(received/1024/1024).toFixed(1)} МБ`;
+      });
+
+      // Сервер будет слать данные, клиент только считает
+      conn.send({ type: 'start_download', bytes: targetBytes });
+    }
+
+    peer.on('error', err => {
+      status.textContent = 'Ошибка: ' + err.type;
+      console.error(err);
+    });
+  </script>
+</body>
+</html>
